@@ -108,7 +108,7 @@ class AnalysisView {
             const value = this.node("dd", "");
             if (scope === "main" && type === dailyType) {
                 const total = this.node("span", "");
-                const daily = this.node("span", "daily-average", "daily ");
+                const daily = this.node("div", "daily-average", "daily ");
                 const dailyAmount = this.node("span", "");
                 this.setAmount(total, amount, scope);
                 this.setAmount(dailyAmount, totals.daily_average, scope);

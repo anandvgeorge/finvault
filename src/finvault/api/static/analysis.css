@@ -20,8 +20,9 @@
 .amount-line dd { margin: 0; font-size: clamp(14px, 1.5vw, 20px); font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .amount-line.debit { color: var(--debit); }
 .amount-line.credit { color: var(--credit); }
-#group-cards .amount-line dd { margin-left: auto; text-align: right; }
-.daily-average { display: block; margin-top: 2px; font-size: 10px; font-weight: 500; }
+#group-cards .amount-line { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 4px; align-items: baseline; }
+#group-cards .amount-line dd { margin: 0; text-align: right; }
+.daily-average { margin-top: 2px; font-size: 11px; line-height: 1.35; font-weight: 400; text-align: right; }
 .analysis-card { position: relative; }
 .analysis-card-button { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; }
 .analysis-card-button::after { content: ""; position: absolute; inset: 0; border-radius: 4px; }
@@ -49,5 +50,9 @@
     .count-short { display: inline; }
     .amount-line { display: block; }
     .amount-line dd { margin-top: 3px; font-size: clamp(14px, 4vw, 20px); }
+    #group-cards .amount-line dd { font-size: clamp(14px, 3.6vw, 16px); }
     .category-selection, .subcategory-heading { min-height: 44px; }
+}
+@media (max-width: 377px) {
+    #group-cards { grid-template-columns: minmax(0, 1fr); }
 }
