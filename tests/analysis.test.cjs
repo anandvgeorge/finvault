@@ -37,7 +37,7 @@ function summary(count = 2) {
     return {
         income_group: "pay", income_total: "100.00",
         totals: { total_debits: "42.50", total_credits: "100.00", transaction_count: count },
-        groups: [{ id: "custom", label: "Custom <img src=x>", total_debits: "42.50", total_credits: "0.00", transaction_count: 1, income_percentage: "42.5", categories: [
+        groups: [{ id: "custom", label: "Custom <img src=x>", total_debits: "42.50", total_credits: "0.00", transaction_count: 1, income_percentage: "42.5", daily_average: "2.50", categories: [
             { id: "shop", label: "Example shop", total_debits: "42.50", total_credits: "0.00", transaction_count: 1, income_percentage: "42.5" },
             { id: "unused", label: "Unused", total_debits: "0.00", total_credits: "0.00", transaction_count: 0, income_percentage: "0.0" },
         ] }],
@@ -50,10 +50,11 @@ test("main group cards omit zero sides, preserve mixed totals, and keep safe lab
     const { AnalysisView, document, get } = fixture();
     const view = new AnalysisView(document);
     const data = summary();
+    data.income_group = "income";
     data.groups.push(
-        { id: "income", categories: [], label: "Example income", total_debits: "0.00", total_credits: "100.00", transaction_count: 1, income_percentage: "100.0" },
-        { id: "mixed", categories: [], label: "Example mixed", total_debits: "5.00", total_credits: "2.00", transaction_count: 2, income_percentage: "125.0" },
-        { id: "empty", categories: [], label: "Example empty", total_debits: "0.00", total_credits: "0.00", transaction_count: 0 },
+        { id: "income", categories: [], label: "Example income", total_debits: "1.00", total_credits: "100.00", transaction_count: 2, income_percentage: "100.0", daily_average: "5.88" },
+        { id: "mixed", categories: [], label: "Example mixed", total_debits: "5.00", total_credits: "2.00", transaction_count: 2, income_percentage: "125.0", daily_average: "0.29" },
+        { id: "empty", categories: [], label: "Example empty", total_debits: "0.00", total_credits: "0.00", transaction_count: 0, daily_average: null },
     );
     view.update({ status: "ready", summary: data });
     const card = get("group-cards").children[0];
@@ -63,18 +64,21 @@ test("main group cards omit zero sides, preserve mixed totals, and keep safe lab
     assert.equal(card.children[1].children[1].textContent, "42.5%");
     assert.equal(card.children[2].children[0].className, "amount-line debit");
     assert.equal(card.children[2].children.length, 1);
-    assert.equal(card.children[2].children[0].textContent, "Debits₹42.5");
     const [, income, mixed, empty] = get("group-cards").children;
-    assert.equal(income.children[2].children.length, 1);
-    assert.equal(income.children[2].children[0].className, "amount-line credit");
-    assert.equal(income.children[2].textContent, "Credits₹100");
+    assert.equal(income.children[2].children[0].textContent, "Debits₹1");
+    assert.equal(income.children[2].children[1].className, "amount-line credit");
     assert.equal(income.children[1].children[1].textContent, "100%");
     assert.equal(mixed.children[2].children.length, 2);
-    assert.equal(mixed.children[2].textContent, "Debits₹5Credits₹2");
+    assert.equal(mixed.children[2].children[1].textContent, "Credits₹2");
     assert.equal(mixed.children[1].children[1].textContent, "125%");
-    assert.equal(empty.children[2].children.length, 1);
-    assert.equal(empty.children[2].textContent, "Total₹0");
     assert.equal(empty.children[1].children[1].textContent, "—");
+    const values = [card.children[2].children[0], income.children[2].children[1],
+        mixed.children[2].children[0], empty.children[2].children[0]].map(line => line.children[1]);
+    assert.deepEqual(values.map(value => value.children[0].textContent), ["₹42.5", "₹100", "₹5", "₹0"]);
+    const averageLines = values.map(value => value.children[1]);
+    assert.ok(averageLines.every(line => line.className === "daily-average"));
+    assert.deepEqual(averageLines.map(line => line.textContent),
+        ["daily ₹2.5", "daily ₹5.88", "daily ₹0.29", "daily —"]);
     assert.match(get("other-cards").textContent, /Refund.*Credits₹100.*Uncategorized/);
     const refund = get("other-cards").children[0];
     assert.equal(refund.children[1].className, "card-count card-meta");
@@ -83,6 +87,7 @@ test("main group cards omit zero sides, preserve mixed totals, and keep safe lab
     assert.equal(refund.children[2].textContent, "Credits₹100");
     assert.equal(get("other-cards").children[1].children[2].textContent, "Total₹0");
     get("toggle-totals").onclick();
+    assert.ok(averageLines.every(line => line.textContent === "daily ••••"));
     assert.doesNotMatch(get("group-cards").textContent, /%/);
     for (const id of ["group-cards", "other-cards"]) {
         assert.doesNotMatch(get(id).textContent, /₹/);
@@ -94,6 +99,7 @@ test("main group cards omit zero sides, preserve mixed totals, and keep safe lab
     assert.doesNotMatch(get("group-cards").textContent, /₹/);
     get("toggle-totals").onclick();
     assert.match(get("group-cards").textContent, /Debits₹42.5/);
+    assert.match(get("group-cards").textContent, /daily ₹2.5/);
     assert.match(get("group-cards").textContent, /42.5%/);
     assert.doesNotMatch(get("other-cards").textContent, /%/);
 });
@@ -183,6 +189,7 @@ test("expanding subcategory cards preserves shared masking, totals, selection an
     assert.equal(groupButton.getAttribute("aria-pressed"), "true");
     assert.equal(get("subcategory-section").hidden, false);
     assert.equal(get("subcategory-cards").children.length, 1);
+    assert.doesNotMatch(get("subcategory-cards").textContent, /\bdaily\b/);
     assert.doesNotMatch(get("subcategory-cards").textContent, /Unused/);
     assert.match(get("subcategory-cards").textContent, /42.5%/);
     const shop = get("subcategory-cards").children[0].children[0].children[0];

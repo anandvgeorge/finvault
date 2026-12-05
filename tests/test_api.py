@@ -379,6 +379,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(html.count('class="period-selector"'), 1)
         self.assertIn('href="#calendar-heading"', html)
         self.assertIn('href="#overview-heading"', html)
+        self.assertLess(html.index('id="net-cashflow"'), html.index('id="average-daily-expense"'))
 
     def test_system_status_reports_only_metadata_and_the_running_commit(self):
         with patch.object(self.api.runtime_info, "commit_id", "a" * 40):
@@ -426,8 +427,9 @@ class ApiTests(unittest.TestCase):
     def test_empty_database_returns_zero_summary_and_empty_transactions(self):
         self.assertEqual(self.api.get_overview(period="month"), {
             "total_debits": 0, "total_credits": 0, "net_cashflow": 0,
-            "upi_debits": 0, "credit_card_debits": 0,
+            "upi_debits": 0, "credit_card_debits": 0, "average_daily_expense": 0,
         })
+        self.assertIsNone(self.api.get_overview()["average_daily_expense"])
         self.assertEqual(self.api.get_transactions(), [])
         self.assertEqual(self.api.get_years(), [])
 
@@ -451,20 +453,22 @@ class ApiTests(unittest.TestCase):
                                   transaction_type=kind, amount=Decimal(amount))
         before = list(self.database.connection.iterdump())
         config_before = self.category_store.path.read_bytes()
-        status, body = self.request("/analysis/summary")
+        with patch.object(self.api, "datetime") as clock:
+            clock.now.return_value = datetime(2001, 1, 2)
+            status, body = self.request("/analysis/summary")
         self.assertEqual(status, 200)
         self.assertEqual(body, {
             "income_group": None, "income_total": None,
             "totals": {"total_debits": "135.35", "total_credits": "1210.12", "transaction_count": 9},
             "groups": [
-                {"id": "needs", "label": "Needs", "total_debits": "0.30", "total_credits": "0.07", "transaction_count": 3, "income_percentage": None,
+                {"id": "needs", "label": "Needs", "total_debits": "0.30", "total_credits": "0.07", "transaction_count": 3, "income_percentage": None, "daily_average": "0.30",
                  "categories": [
                      {"id": "goods", "label": "Goods", "total_debits": "0.20", "total_credits": "0.07", "transaction_count": 2, "income_percentage": None},
                      {"id": "housing", "label": "Housing", "total_debits": "0.10", "total_credits": "0.00", "transaction_count": 1, "income_percentage": None},
                  ]},
-                {"id": "earnings", "label": "Earnings", "total_debits": "0.05", "total_credits": "1200.05", "transaction_count": 2, "income_percentage": None,
+                {"id": "earnings", "label": "Earnings", "total_debits": "0.05", "total_credits": "1200.05", "transaction_count": 2, "income_percentage": None, "daily_average": "0.05",
                  "categories": [{"id": "pay", "label": "Pay", "total_debits": "0.05", "total_credits": "1200.05", "transaction_count": 2, "income_percentage": None}]},
-                {"id": "empty", "label": "Empty group", "total_debits": "0.00", "total_credits": "0.00", "transaction_count": 0, "income_percentage": None, "categories": []},
+                {"id": "empty", "label": "Empty group", "total_debits": "0.00", "total_credits": "0.00", "transaction_count": 0, "income_percentage": None, "daily_average": "0.00", "categories": []},
             ],
             "independent": [
                 {"id": "lend", "label": "Lend", "total_debits": "100.00", "total_credits": "0.00", "transaction_count": 1},
@@ -476,6 +480,41 @@ class ApiTests(unittest.TestCase):
         })
         self.assertEqual(list(self.database.connection.iterdump()), before)
         self.assertEqual(self.category_store.path.read_bytes(), config_before)
+
+    def test_main_category_daily_averages_use_elapsed_debits_and_income_credits(self):
+        for index, (day, category, kind, amount) in enumerate((
+            ("2024-02-28", None, "debit", "100"),
+            ("2024-02-29", "necessary", "debit", "29"),
+            ("2024-03-01", "necessary", "debit", "18"),
+            ("2024-03-01", "necessary", "credit", "10"),
+            ("2024-03-01", "lifestyle", "debit", "5"),
+            ("2024-03-01", "investment", "debit", "40"),
+            ("2024-03-02T00:05:00+05:30", "salary", "credit", "100"),
+            ("2024-03-02", "salary", "debit", "18"),
+            ("2024-03-03", "necessary", "debit", "300"),
+            ("2024-03-03", "salary", "credit", "500"),
+            ("2024-04-01", "investment", "debit", "500"),
+        )):
+            self.save_transaction(f"daily-group-{index}", transaction_date=datetime.fromisoformat(day),
+                                  category=category, transaction_type=kind, amount=Decimal(amount))
+
+        now = datetime(2024, 3, 1, 20, tzinfo=timezone.utc)
+        cases = (
+            ([], ("11.75", "1.25", "10.00", "25.00")),
+            ([("years", 2024), ("months", "2024-02")], ("1.00", "0.00", "0.00", "0.00")),
+            ([("years", 2024), ("months", "2024-03")], ("9.00", "2.50", "20.00", "50.00")),
+            ([("years", 2024), ("months", "2024-02"), ("months", "2024-03"), ("months", "2024-04")],
+             ("1.52", "0.16", "1.29", "3.23")),
+            ([("years", 2024), ("months", "2024-04")], (None, None, None, None)),
+        )
+        with patch.object(self.api, "datetime") as clock:
+            clock.now.side_effect = now.astimezone
+            for parameters, averages in cases:
+                with self.subTest(parameters=parameters):
+                    status, body = self.request("/analysis/summary", parameters)
+                    self.assertEqual(status, 200)
+                    self.assertEqual({group["id"]: group["daily_average"] for group in body["groups"]},
+                                     dict(zip(("necessary", "lifestyle", "investments", "income"), averages)))
 
     def test_analysis_uses_current_group_assignments_and_legacy_config_without_rewriting_transactions(self):
         settings = CategorySettings(
@@ -598,18 +637,92 @@ class ApiTests(unittest.TestCase):
         ):
             self.save_transaction(message_id, amount=Decimal(amount), transaction_type=kind,
                                   source=source, transaction_date=today)
+        first_transaction = today.replace(year=today.year - 2, month=1, day=1)
         self.save_transaction(
             "fixture-old", amount=Decimal("5.00"), transaction_type="credit",
-            transaction_date=today.replace(year=today.year - 2, month=1, day=1),
+            transaction_date=first_transaction,
         )
-        for period in ("month", "year", "all"):
-            with self.subTest(period=period):
+        for period, start in (("month", today.replace(day=1)), ("year", today.replace(month=1, day=1)),
+                              ("all", first_transaction)):
+            with self.subTest(period=period), patch.object(self.api, "datetime") as clock:
+                clock.now.return_value = today
                 self.assertEqual(self.api.get_overview(period=period), {
                     "total_debits": 12.75,
                     "total_credits": 25.0 if period == "all" else 20.0,
                     "net_cashflow": 12.25 if period == "all" else 7.25,
                     "upi_debits": 10.25, "credit_card_debits": 2.5,
+                    "average_daily_expense": round(12.75 / ((today - start).days + 1), 2),
                 })
+
+    def test_average_daily_expense_counts_only_elapsed_selected_calendar_days(self):
+        for message_id, timestamp, kind, amount in (
+            ("earliest", "2023-12-31T12:00:00", "credit", "100"),
+            ("leap-day", "2024-02-29T18:00:00", "debit", "58"),
+            ("income", "2024-03-01T15:00:00", "credit", "400"),
+            ("today", "2024-03-02T00:05:00+05:30", "debit", "9"),
+            ("tomorrow", "2024-03-03T00:10:00+05:30", "debit", "300"),
+            ("future-month", "2024-12-31T12:00:00", "debit", "500"),
+            ("future-year", "2025-01-01T12:00:00", "debit", "500"),
+        ):
+            self.save_transaction(message_id, transaction_date=datetime.fromisoformat(timestamp),
+                                  transaction_type=kind, amount=Decimal(amount))
+
+        now = datetime(2024, 3, 1, 20, tzinfo=timezone.utc)
+        with patch.object(self.api, "datetime") as clock:
+            clock.now.side_effect = now.astimezone
+            status, overview = self.request("/overview", [("years", 2024), ("months", "2024-03")])
+            self.assertEqual(status, 200)
+            self.assertEqual(overview["average_daily_expense"], 4.50)
+            self.assertEqual(overview["total_debits"], 309)
+            cases = (
+                ({}, 1.06),
+                ({"years": [2024]}, 1.08),
+                ({"years": [2024, 2025], "months": ["2024-02", "2024-03", "2024-12"]}, 2.16),
+                ({"years": [2024], "months": ["2024-12"]}, None),
+                ({"years": [2025]}, None),
+            )
+            for selection, expected in cases:
+                with self.subTest(selection=selection):
+                    self.assertEqual(self.api.get_overview(**selection)["average_daily_expense"], expected)
+
+    def test_average_daily_expense_excludes_investments_and_lend(self):
+        settings = CategorySettings(
+            categories=(Category(id="brokerage", label="Brokerage"),
+                        Category(id="investment", label="Funds"),
+                        Category(id="lend", label="Receivables"),
+                        Category(id="loans", label="Lend"),
+                        Category(id="groceries", label="Groceries")),
+            groups=(CategoryGroup(id="portfolio", label="Investments"),),
+            category_groups={"brokerage": "portfolio"},
+        )
+        self.category_store.save(settings)
+        for message_id, day, category, amount in (
+            ("first-transaction", datetime(2024, 2, 28), "investment", "200"),
+            ("groceries", datetime(2024, 3, 1), "groceries", "36"),
+            ("uncategorized", datetime(2024, 3, 1), None, "14"),
+            ("brokerage", datetime(2024, 3, 2), "brokerage", "400"),
+            ("lend", datetime(2024, 3, 2), "lend", "150"),
+            ("loan", datetime(2024, 3, 2), "loans", "100"),
+        ):
+            self.save_transaction(message_id, transaction_date=day, category=category, amount=Decimal(amount))
+
+        with patch.object(self.api, "datetime") as clock:
+            clock.now.return_value = datetime(2024, 3, 2)
+            selection = [("years", 2024), ("months", "2024-03")]
+            status, overview = self.request("/overview", selection)
+            self.assertEqual(status, 200)
+            self.assertEqual(overview["average_daily_expense"], 25)
+            self.assertEqual(overview["total_debits"], 700)
+            self.assertEqual(overview["net_cashflow"], -700)
+            self.assertEqual(self.api.get_overview()["average_daily_expense"], 12.50)
+
+            self.category_store.save(settings.model_copy(update={"category_groups": {}}))
+            self.assertEqual(self.request("/overview", selection)[1]["average_daily_expense"], 225)
+
+            self.category_store.path.write_text("invalid = true\n")
+            status, unavailable = self.request("/overview", selection)
+            self.assertEqual(status, 200)
+            self.assertEqual(unavailable, {**overview, "average_daily_expense": None})
 
     def test_transactions_are_newest_first_and_preserve_fields(self):
         older = datetime(2001, 1, 1)
@@ -635,16 +748,19 @@ class ApiTests(unittest.TestCase):
         self.save_transaction("fixture-one")
         self.save_transaction("fixture-two", transaction_date=datetime(2001, 1, 1))
         original_rows = self.api.get_transactions()
-        original_totals = self.api.get_overview()
-        for category in [category.id for category in self.category_store.load().categories]:
-            with self.subTest(category=category):
-                self.assertEqual(self.request(
-                    "/transactions/1/category", method="PATCH", body={"category": category},
-                ), (200, {"id": 1, "category": category}))
-                expected = [{**row, "category": category if row["id"] == 1 else row["category"]}
-                            for row in original_rows]
-                self.assertEqual(self.request("/transactions"), (200, expected))
-                self.assertEqual(self.api.get_overview(), original_totals)
+        with patch.object(self.api, "datetime") as clock:
+            clock.now.return_value = datetime(2001, 1, 2)
+            original_totals = self.api.get_overview()
+            for category in self.category_store.load().categories:
+                with self.subTest(category=category.id):
+                    self.assertEqual(self.request(
+                        "/transactions/1/category", method="PATCH", body={"category": category.id},
+                    ), (200, {"id": 1, "category": category.id}))
+                    expected = [{**row, "category": category.id if row["id"] == 1 else row["category"]}
+                                for row in original_rows]
+                    self.assertEqual(self.request("/transactions"), (200, expected))
+                    average = 21.25 if category.id in {"investment", "lend"} else 42.50
+                    self.assertEqual(self.api.get_overview(), {**original_totals, "average_daily_expense": average})
 
     def test_category_update_can_clear_a_category_with_null(self):
         self.save_transaction("fixture-one")
@@ -792,31 +908,33 @@ class ApiTests(unittest.TestCase):
     def test_no_selection_and_explicit_empty_selection_return_all_time(self):
         self.save_calendar_transactions()
         for selection in ({}, {"years": [], "months": []}, {"period": "all"}):
-            with self.subTest(selection=selection):
+            with self.subTest(selection=selection), patch.object(self.api, "datetime") as clock:
+                clock.now.return_value = datetime(2003, 1, 1)
                 self.assertEqual(len(self.api.get_transactions(**selection)), 9)
                 self.assertEqual(self.api.get_overview(**selection), {
                     "total_debits": 105, "total_credits": 260, "net_cashflow": 155,
-                    "upi_debits": 70, "credit_card_debits": 35,
+                    "upi_debits": 70, "credit_card_debits": 35, "average_daily_expense": 0.14,
                 })
 
     def test_year_and_month_selections_filter_rows_and_every_card_consistently(self):
         self.save_calendar_transactions()
         cases = (
-            ({"years": [2001]}, [6, 5, 4, 3, 2], (40, 110, 70, 10, 30)),
+            ({"years": [2001]}, [6, 5, 4, 3, 2], (40, 110, 70, 10, 30, 0.11)),
             ({"years": [2001], "months": ["2001-01", "2001-03"]},
-             [5, 4, 2], (40, 40, 0, 10, 30)),
+             [5, 4, 2], (40, 40, 0, 10, 30, 0.65)),
             ({"years": [2000, 2002], "months": ["2002-01"]},
-             [7, 1], (65, 0, -65, 60, 5)),
+             [7, 1], (65, 0, -65, 60, 5, 0.16)),
             ({"years": [2001, 2002], "months": ["2001-01", "2002-12"]},
-             [8, 2], (10, 70, 60, 10, 0)),
-            ({"years": [2001, 2002]}, [8, 7, 6, 5, 4, 3, 2], (100, 180, 80, 70, 30)),
+             [8, 2], (10, 70, 60, 10, 0, 0.16)),
+            ({"years": [2001, 2002]}, [8, 7, 6, 5, 4, 3, 2], (100, 180, 80, 70, 30, 0.14)),
             ({"years": [2001, 2001], "months": ["2001-01", "2001-01"]},
-             [2], (10, 0, -10, 10, 0)),
-            ({"years": [1999]}, [], (0, 0, 0, 0, 0)),
+             [2], (10, 0, -10, 10, 0, 0.32)),
+            ({"years": [1999]}, [], (0, 0, 0, 0, 0, 0)),
             ({"years": [2001], "period": "month"},
-             [6, 5, 4, 3, 2], (40, 110, 70, 10, 30)),
+             [6, 5, 4, 3, 2], (40, 110, 70, 10, 30, 0.11)),
         )
-        keys = ("total_debits", "total_credits", "net_cashflow", "upi_debits", "credit_card_debits")
+        keys = ("total_debits", "total_credits", "net_cashflow", "upi_debits", "credit_card_debits",
+                "average_daily_expense")
         for selection, ids, totals in cases:
             with self.subTest(selection=selection):
                 rows = self.api.get_transactions(**selection)

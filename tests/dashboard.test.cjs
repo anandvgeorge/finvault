@@ -88,8 +88,8 @@ test("one global control hides and restores overview, transaction amounts and pe
     const { AmountVisibility } = dashboard();
     const button = element();
     const display = new AmountVisibility(button, "all amounts");
-    const totals = [element(), element(), element()];
-    [42.5, 100, 57.5].forEach((value, index) => display.set(totals[index], value));
+    const totals = [element(), element(), element(), element()];
+    [42.5, 100, 57.5, 1.37].forEach((value, index) => display.set(totals[index], value));
     const transaction = element(), percentage = element();
     percentage.dataset.format = "percentage";
     display.set(transaction, "42.50");
@@ -102,10 +102,20 @@ test("one global control hides and restores overview, transaction amounts and pe
     assert.equal(button.getAttribute("aria-label"), "Show all amounts");
     assert.equal(button.dataset.hidden, "true");
     button.onclick();
-    assert.deepEqual(totals.map(field => field.textContent), ["₹42.5", "₹100", "₹57.5"]);
+    assert.deepEqual(totals.map(field => field.textContent), ["₹42.5", "₹100", "₹57.5", "₹1.37"]);
     assert.equal(transaction.textContent, "₹42.5");
     assert.equal(percentage.textContent, "42.5%");
     assert.equal(button.getAttribute("aria-label"), "Hide all amounts");
+});
+
+test("an unavailable daily expense is a dash while a zero expense is displayed as currency", () => {
+    const { AmountVisibility } = dashboard();
+    const display = new AmountVisibility(element(), "all amounts");
+    const average = element();
+    display.set(average, null);
+    assert.equal(average.textContent, "—");
+    display.set(average, 0);
+    assert.equal(average.textContent, "₹0");
 });
 
 test("newly filtered or loaded amounts remain masked without retaining removed cells", () => {

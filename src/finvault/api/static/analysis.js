@@ -98,13 +98,26 @@ class AnalysisView {
 
     amountLines(totals, scope) {
         const list = this.node("dl", "card-amounts");
-        const entries = [["debit", "Debits"], ["credit", "Credits"]]
-            .filter(([type]) => Number(totals[`total_${type}s`]) !== 0);
-        if (!entries.length) entries.push(["total", "Total"]);
-        for (const [type, label] of entries) {
+        const entries = [["debit", "Debits", totals.total_debits], ["credit", "Credits", totals.total_credits]]
+            .filter(([, , amount]) => Number(amount) !== 0);
+        if (!entries.length) entries.push(["total", "Total", "0"]);
+        const preferredType = totals.id === this.selection.summary.income_group ? "credit" : "debit";
+        const dailyType = entries.find(([type]) => type === preferredType)?.[0] ?? entries[0][0];
+        for (const [type, label, amount] of entries) {
             const line = this.node("div", `amount-line ${type}`);
             const value = this.node("dd", "");
-            this.setAmount(value, type === "total" ? "0" : totals[`total_${type}s`], scope);
+            if (scope === "main" && type === dailyType) {
+                const total = this.node("span", "");
+                const daily = this.node("span", "daily-average", "daily ");
+                const dailyAmount = this.node("span", "");
+                this.setAmount(total, amount, scope);
+                this.setAmount(dailyAmount, totals.daily_average, scope);
+                daily.appendChild(dailyAmount);
+                value.appendChild(total);
+                value.appendChild(daily);
+            } else {
+                this.setAmount(value, amount, scope);
+            }
             line.appendChild(this.node("dt", "", label));
             line.appendChild(value);
             list.appendChild(line);

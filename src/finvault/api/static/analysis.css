@@ -20,6 +20,8 @@
 .amount-line dd { margin: 0; font-size: clamp(14px, 1.5vw, 20px); font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .amount-line.debit { color: var(--debit); }
 .amount-line.credit { color: var(--credit); }
+#group-cards .amount-line dd { margin-left: auto; text-align: right; }
+.daily-average { display: block; margin-top: 2px; font-size: 10px; font-weight: 500; }
 .analysis-card { position: relative; }
 .analysis-card-button { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; }
 .analysis-card-button::after { content: ""; position: absolute; inset: 0; border-radius: 4px; }
