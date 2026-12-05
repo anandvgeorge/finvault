@@ -1,4 +1,5 @@
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 import sqlite3
 from typing import Annotated, Literal
@@ -8,9 +9,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi import FastAPI, HTTPException, Path as PathParameter, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from finvault.analysis import summarize_groups
+from finvault.analysis import daily_average, daily_expense_excluded_categories, elapsed_calendar_days, summarize_groups
 from finvault.api.filters import Months, Period, Years, transaction_date_filter
-from finvault.api.transactions import CommentUpdate, ManualTransactionCreate
+from finvault.api.transactions import IST, CommentUpdate, ManualTransactionCreate
 from finvault.backfill_categories import apply_categories, calendar_month, preview_categories
 from finvault.categories import CategoryConfigError, CategoryStore, TomlCategoryStore
 from finvault.category_matching import KeywordCategoryMatcher
@@ -166,8 +167,16 @@ def get_overview(
     years: Years = None,
     months: Months = None,
 ):
-    """Return selected totals, or all-time totals when filters are omitted."""
+    """Return selected totals and average daily expense through today."""
     where, parameters = transaction_date_filter(period, years, months)
+    today = datetime.now(IST).date()
+    try:
+        settings = category_store.load()
+    except CategoryConfigError:
+        # The other overview totals are available without category settings.
+        settings = None
+    excluded_categories = sorted(daily_expense_excluded_categories(settings))
+    excluded_placeholders = ", ".join("?" for _ in excluded_categories)
     cursor = database.connection.execute(
         f"""
         SELECT
@@ -195,21 +204,37 @@ def get_overview(
                 WHEN transaction_type = 'debit'
                 AND source = 'Credit card'
                 THEN CAST(amount AS REAL) ELSE 0
-            END) AS credit_card_debits
+            END) AS credit_card_debits,
+
+            SUM(CASE WHEN transaction_type = 'debit'
+                AND substr(transaction_date, 1, 10) <= ?
+                AND COALESCE(category, '') NOT IN ({excluded_placeholders})
+                THEN CAST(amount AS REAL) ELSE 0 END) AS elapsed_expenses,
+            substr(MIN(transaction_date), 1, 10) AS first_transaction_day,
+            date('now') AS legacy_calendar_day
 
         FROM transactions
 
         WHERE {where}
         """,
-        parameters,
+        [today.isoformat(), *excluded_categories, *parameters],
     )
 
     row = cursor.fetchone()
+    elapsed_expenses, first_transaction_day, legacy_calendar_day = row[5:]
+    daily_expense = None
+    if settings is not None:
+        days = elapsed_calendar_days(
+            today=today, period=period, years=years, months=months,
+            first_transaction_day=first_transaction_day, legacy_calendar_day=legacy_calendar_day,
+        )
+        daily_expense = daily_average(elapsed_expenses or 0, days)
 
     return {
         "total_debits": row[0] or 0,
         "total_credits": row[1] or 0,
         "net_cashflow": row[2] or 0,
+        "average_daily_expense": daily_expense,
         "upi_debits": row[3] or 0,
         "credit_card_debits": row[4] or 0,
     }
@@ -226,11 +251,15 @@ def get_analysis_summary(
     response.headers["Cache-Control"] = "no-store"
     where, parameters = transaction_date_filter(period, years, months)
     settings = category_settings()
+    today = datetime.now(IST).date()
     cursor = database.connection.execute(
-        f"SELECT category, transaction_type, amount FROM transactions WHERE {where} ORDER BY category",
+        f"""
+        SELECT category, transaction_type, amount, substr(transaction_date, 1, 10), date('now')
+        FROM transactions WHERE {where} ORDER BY category
+        """,
         parameters,
     )
-    return summarize_groups(cursor, settings)
+    return summarize_groups(cursor, settings, today=today, period=period, years=years, months=months)
 
 
 @app.get("/transactions")

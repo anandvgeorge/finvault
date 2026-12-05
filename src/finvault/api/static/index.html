@@ -60,7 +60,7 @@
         .overview-metric { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; min-width: 0; }
         .overview-metric dt { color: var(--muted); font: 500 10px/1.5 var(--mono); text-transform: uppercase; letter-spacing: .6px; }
         .overview-metric dd { margin: 0; font: 600 19px/1.4 var(--mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-        .overview-debits dd { color: var(--debit); }
+        .overview-debits dd, .overview-average dd { color: var(--debit); }
         .overview-credits dd { color: var(--credit); }
         #net-cashflow[data-direction="positive"] { color: var(--credit); }
         #net-cashflow[data-direction="negative"] { color: var(--debit); }
@@ -142,8 +142,9 @@
             .overview-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; padding: 14px 12px; }
             .overview-metric { display: block; }
             .overview-metric dd { margin-top: 4px; font-size: 17px; }
-            .overview-net { grid-column: 1 / -1; display: flex; justify-content: flex-start; padding-top: 10px; border-top: 1px dashed var(--border); }
-            .overview-net dd { margin-top: 0; }
+            .overview-net, .overview-average { grid-column: 1 / -1; display: flex; }
+            .overview-net { padding-top: 10px; border-top: 1px dashed var(--border); }
+            .overview-net dd, .overview-average dd { margin-top: 0; }
             .transactions { margin-top: 28px; }
             .transaction-filters { margin: 8px 0; }
             .mobile-sort { display: flex; align-items: center; gap: 8px; margin: 10px 0; color: var(--muted); font: 11px var(--mono); }
@@ -225,10 +226,11 @@
     <div class="section-heading" id="analysis-heading">
         <h2 id="overview-heading">Overview</h2>
     </div>
-    <dl id="overview-summary" class="overview-summary" aria-label="Overall totals for the selected dates" aria-busy="true">
+    <dl id="overview-summary" class="overview-summary" aria-label="Summary for the selected dates" aria-busy="true">
         <div class="overview-metric overview-credits"><dt>Credits</dt><dd id="total-credits">—</dd></div>
         <div class="overview-metric overview-debits"><dt>Debits</dt><dd id="total-debits">—</dd></div>
         <div class="overview-metric overview-net"><dt>Net cashflow</dt><dd id="net-cashflow">—</dd></div>
+        <div class="overview-metric overview-average"><dt>Average daily expense</dt><dd id="average-daily-expense">—</dd></div>
     </dl>
     <section id="analysis-results" class="analysis-section" aria-labelledby="overview-heading" aria-busy="true">
         <p id="income-note" class="analysis-help">Choose a card to see its subcategories and transactions.</p>
@@ -614,7 +616,7 @@
             const analysis = new AnalysisView(document, amountVisibility, () => {
                 if (loadedTransactions !== null) renderTransactions(loadedTransactions);
             });
-            const summaryFields = ["total-debits", "total-credits", "net-cashflow"];
+            const summaryFields = ["total-debits", "total-credits", "net-cashflow", "average-daily-expense"];
 
             function clearTransactionAmounts() {
                 for (const cell of transactionAmounts) amountVisibility.remove(cell);
