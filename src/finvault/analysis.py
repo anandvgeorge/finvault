@@ -136,13 +136,21 @@ def summarize_groups(
         totals.add(amount, transaction_type)
 
     income = groups[income_group].credits if income_group is not None else None
-    days = elapsed_calendar_days(
-        today=today, period=period, years=years, months=months,
-        first_transaction_day=first_transaction_day, legacy_calendar_day=legacy_calendar_day,
-    )
+
+    def days_through(last_day: date, first_day: str | None) -> int:
+        return elapsed_calendar_days(
+            today=last_day, period=period, years=years, months=months,
+            first_transaction_day=first_day, legacy_calendar_day=legacy_calendar_day,
+        )
+
+    days = days_through(today, first_transaction_day)
+    month_end = today.replace(day=monthrange(today.year, today.month)[1])
+    # All time starts with the full month of the first recorded transaction for income.
+    first_month_start = first_transaction_day[:7] + "-01" if first_transaction_day else None
+    income_days = days_through(month_end, first_month_start) if days and income_group is not None else 0
 
     def group_daily_average(group_id: str) -> str | None:
-        average = daily_average(elapsed_amounts[group_id], days)
+        average = daily_average(elapsed_amounts[group_id], income_days if group_id == income_group else days)
         return format(average, "f") if average is not None else None
 
     def percentage(group_id: str, values: _Totals) -> str | None:
